@@ -16,20 +16,16 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.*
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
-import androidx.navigation.compose.currentBackStackEntryAsState
-import androidx.navigation.compose.rememberNavController
+import androidx.navigation.compose.*
+import com.example.meteolocal.data.local.LocalidadFavorita
+import com.example.meteolocal.data.local.MeteoLocalDatabase
 import com.example.meteolocal.network.OpenMeteoClient
+import com.example.meteolocal.network.ResultadoMeteo
 import com.example.meteolocal.ui.theme.MeteoLocalTheme
 import kotlinx.coroutines.launch
 
@@ -50,7 +46,33 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun MeteoLocalApp() {
 
-    // Estado compartido de la aplicación
+    val context = LocalContext.current
+
+    val preferencias = remember {
+        PreferenciasMeteo(context)
+    }
+
+    val unidadTemperatura by
+    preferencias.unidadTemperatura.collectAsState(
+        initial = "C"
+    )
+
+    val database = remember {
+        MeteoLocalDatabase.getDatabase(context)
+    }
+
+    val localidadDao = remember(database) {
+        database.localidadFavoritaDao()
+    }
+
+    val favoritosFlow = remember(localidadDao) {
+        localidadDao.obtenerTodas()
+    }
+
+    val favoritos by favoritosFlow.collectAsState(
+        initial = emptyList()
+    )
+
     var localidad by remember {
         mutableStateOf("")
     }
@@ -59,74 +81,145 @@ fun MeteoLocalApp() {
         mutableStateOf("Introduce una localidad")
     }
 
+    var mensajeUbicacion by remember {
+        mutableStateOf("No se ha solicitado autorización todavía.")
+    }
+
+    var cargando by remember {
+        mutableStateOf(false)
+    }
+
+    var error by remember {
+        mutableStateOf<String?>(null)
+    }
+
+    var resultado by remember {
+        mutableStateOf<ResultadoMeteo?>(null)
+    }
+
     var mostrarDialogoLimpiar by remember {
         mutableStateOf(false)
     }
 
-    // Mensaje del permiso de ubicación
-    var mensajeUbicacion by remember {
-        mutableStateOf(
-            "No se ha solicitado autorización todavía."
-        )
-    }
-
-    // NUEVO: estado para guardar el resultado de Open-Meteo
-    var resultadoRed by remember {
-        mutableStateOf(
-            "Aún no se ha realizado ninguna consulta real."
-        )
-    }
-
-    // NUEVO: ámbito para ejecutar corrutinas
     val scope = rememberCoroutineScope()
 
-    // NUEVO: acción para consultar Open-Meteo
-    val onProbarConexion: () -> Unit = {
+    // Función común: pide la meteorología a partir de unas coordenadas
+    // (la usan la consulta por nombre y la consulta desde Favoritos)
+    suspend fun obtenerResultadoPorCoordenadas(
+        latitud: Double,
+        longitud: Double,
+        nombre: String,
+        pais: String?
+    ): ResultadoMeteo {
+        val meteo = OpenMeteoClient.meteoApi
+            .obtenerTiempoActual(
+                latitud = latitud,
+                longitud = longitud
+            )
 
-        resultadoRed = "Consultando Open-Meteo..."
+        return ResultadoMeteo(
+            localidad = nombre,
+            pais = pais,
+            temperatura = meteo.current.temperature_2m,
+            sensacion = meteo.current.apparent_temperature,
+            humedad = meteo.current.relative_humidity_2m,
+            codigo = meteo.current.weather_code,
+            viento = meteo.current.wind_speed_10m,
+            latitud = latitud,
+            longitud = longitud
+        )
+    }
 
-        scope.launch {
-            try {
+    // Consulta meteorológica por localidad
+    val onConsultar: () -> Unit = {
 
-                val respuesta = OpenMeteoClient.meteoApi
-                    .obtenerTiempoActual(
-                        latitud = 37.39,
-                        longitud = -5.99
-                    )
+        val texto = localidad.trim()
 
-                resultadoRed =
-                    "Temperatura actual en Sevilla: " +
-                            "${respuesta.current.temperature_2m} °C"
+        if (texto.isBlank()) {
 
-            } catch (e: Exception) {
+            error = "Introduce una localidad."
+            resultado = null
 
-                resultadoRed =
-                    "No se ha podido realizar la consulta."
+        } else {
+
+            scope.launch {
+
+                cargando = true
+                error = null
+                resultado = null
+
+                try {
+
+                    val geo = OpenMeteoClient.geocodingApi
+                        .buscarLocalidad(texto)
+
+                    val lugar = geo.results?.firstOrNull()
+
+                    if (lugar == null) {
+
+                        error = "No se ha encontrado esa localidad."
+
+                    } else {
+
+                        resultado = obtenerResultadoPorCoordenadas(
+                            latitud = lugar.latitude,
+                            longitud = lugar.longitude,
+                            nombre = lugar.name,
+                            pais = lugar.country
+                        )
+                    }
+
+                } catch (e: java.io.IOException) {
+
+                    error = "No se ha podido conectar con Internet."
+
+                } catch (e: retrofit2.HttpException) {
+
+                    error = "El servidor ha devuelto un error HTTP."
+
+                } catch (e: Exception) {
+
+                    error = "Se ha producido un error inesperado."
+
+                } finally {
+                    cargando = false
+                }
             }
         }
     }
 
-    // Contexto de Android
-    val context = LocalContext.current
+    // Guardar la localidad consultada en favoritos (Room)
+    val onAgregarFavorito: () -> Unit = {
+        val actual = resultado
 
-    // Solicitud del permiso y recepción del resultado
+        if (actual != null) {
+            scope.launch {
+                localidadDao.insertar(
+                    LocalidadFavorita(
+                        nombre = actual.localidad,
+                        latitud = actual.latitud,
+                        longitud = actual.longitud
+                    )
+                )
+            }
+        }
+    }
+
+    // Permisos de ubicación
     val permissionLauncher =
         rememberLauncherForActivityResult(
             contract = ActivityResultContracts.RequestPermission()
-        ) { concedido: Boolean ->
+        ) { concedido ->
 
-            if (concedido) {
-                mensajeUbicacion =
-                    "Permiso de ubicación concedido."
+            mensajeUbicacion = if (concedido) {
+                "Permiso de ubicación concedido."
             } else {
-                mensajeUbicacion =
-                    "No se ha autorizado la ubicación. " +
-                            "Puedes introducir una localidad manualmente."
+                "No se ha autorizado la ubicación. Puedes introducir una localidad manualmente."
             }
         }
 
-    // Comprueba el permiso antes de solicitarlo
-    val onUsarUbicacion = {
+    val onUsarUbicacion: () -> Unit = {
+
         val permisoConcedido =
             ContextCompat.checkSelfPermission(
                 context,
@@ -149,8 +242,7 @@ fun MeteoLocalApp() {
     val backStackEntry by
     navController.currentBackStackEntryAsState()
 
-    val rutaActual =
-        backStackEntry?.destination?.route
+    val rutaActual = backStackEntry?.destination?.route
 
     Scaffold(
         bottomBar = {
@@ -163,12 +255,8 @@ fun MeteoLocalApp() {
                             launchSingleTop = true
                         }
                     },
-                    icon = {
-                        Text("C")
-                    },
-                    label = {
-                        Text("Consulta")
-                    }
+                    icon = { Text("C") },
+                    label = { Text("Consulta") }
                 )
 
                 NavigationBarItem(
@@ -178,12 +266,8 @@ fun MeteoLocalApp() {
                             launchSingleTop = true
                         }
                     },
-                    icon = {
-                        Text("F")
-                    },
-                    label = {
-                        Text("Favoritos")
-                    }
+                    icon = { Text("F") },
+                    label = { Text("Favoritos") }
                 )
 
                 NavigationBarItem(
@@ -193,12 +277,8 @@ fun MeteoLocalApp() {
                             launchSingleTop = true
                         }
                     },
-                    icon = {
-                        Text("A")
-                    },
-                    label = {
-                        Text("Ajustes")
-                    }
+                    icon = { Text("A") },
+                    label = { Text("Ajustes") }
                 )
             }
         }
@@ -216,72 +296,104 @@ fun MeteoLocalApp() {
                     localidad = localidad,
                     mensaje = mensaje,
                     mensajeUbicacion = mensajeUbicacion,
-
-                    onLocalidadChange = { nuevoValor ->
-                        localidad = nuevoValor
-                    },
-
-                    onConsultar = {
-                        mensaje =
-                            if (localidad.isBlank()) {
-                                "Introduce una localidad"
-                            } else {
-                                "Consulta preparada para: $localidad"
-                            }
-                    },
-
+                    onLocalidadChange = { localidad = it },
+                    onConsultar = onConsultar,
                     onSolicitarLimpiar = {
                         mostrarDialogoLimpiar = true
                     },
-
                     onUsarUbicacion = onUsarUbicacion,
-
-                    // NUEVOS PARÁMETROS DE METEOLOCAL 0.5
-                    resultadoRed = resultadoRed,
-                    onProbarConexion = onProbarConexion
+                    cargando = cargando,
+                    error = error,
+                    resultado = resultado,
+                    unidadTemperatura = unidadTemperatura,
+                    onAgregarFavorito = onAgregarFavorito
                 )
             }
 
             composable("favoritos") {
-                FavoritosScreen()
+                FavoritosScreen(
+                    favoritos = favoritos,
+                    onActualizarFavorito = { favorito ->
+                        scope.launch {
+                            localidadDao.actualizar(favorito)
+                        }
+                    },
+                    onEliminarFavorito = { favorito ->
+                        scope.launch {
+                            localidadDao.eliminar(favorito)
+                        }
+                    },
+                    onConsultarFavorito = { favorito ->
+                        localidad = favorito.nombre
+                        cargando = true
+                        error = null
+                        resultado = null
+                        navController.navigate("consulta")
+
+                        scope.launch {
+                            try {
+                                resultado = obtenerResultadoPorCoordenadas(
+                                    latitud = favorito.latitud,
+                                    longitud = favorito.longitud,
+                                    nombre = favorito.nombre,
+                                    pais = null
+                                )
+                            } catch (e: java.io.IOException) {
+                                error = "No se ha podido conectar con Internet."
+                            } catch (e: retrofit2.HttpException) {
+                                error = "El servidor ha devuelto un error HTTP."
+                            } catch (e: Exception) {
+                                error = "Se ha producido un error inesperado."
+                            } finally {
+                                cargando = false
+                            }
+                        }
+                    }
+                )
             }
 
             composable("configuracion") {
-                ConfiguracionScreen()
+                ConfiguracionScreen(
+                    unidadTemperatura = unidadTemperatura,
+                    onUnidadChange = { nuevaUnidad ->
+                        scope.launch {
+                            preferencias.guardarUnidadTemperatura(
+                                nuevaUnidad
+                            )
+                        }
+                    }
+                )
             }
         }
     }
 
-    // Diálogo de confirmación para Limpiar
+    // Diálogo de limpieza
     if (mostrarDialogoLimpiar) {
 
         AlertDialog(
             onDismissRequest = {
                 mostrarDialogoLimpiar = false
             },
-
             title = {
                 Text("Limpiar consulta")
             },
-
             text = {
-                Text(
-                    "¿Deseas borrar la localidad introducida?"
-                )
+                Text("¿Deseas borrar la localidad introducida?")
             },
-
             confirmButton = {
                 TextButton(
                     onClick = {
                         localidad = ""
                         mensaje = "Introduce una localidad"
+                        resultado = null
+                        error = null
+                        cargando = false
                         mostrarDialogoLimpiar = false
                     }
                 ) {
                     Text("Sí, limpiar")
                 }
             },
-
             dismissButton = {
                 TextButton(
                     onClick = {

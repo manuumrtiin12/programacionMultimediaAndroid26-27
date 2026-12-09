@@ -2,6 +2,7 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    id("com.google.devtools.ksp")
 }
 
 android {
@@ -53,11 +54,23 @@ dependencies {
     // Navegación entre pantallas
     implementation("androidx.navigation:navigation-compose:2.10.2")
 
-    // NUEVO: conexión a Internet con Retrofit
+    // Conexión a Internet con Retrofit
     implementation("com.squareup.retrofit2:retrofit:3.0.0")
 
-    // NUEVO: conversión de JSON a objetos Kotlin mediante Gson
+    // Conversión JSON mediante Gson
     implementation("com.squareup.retrofit2:converter-gson:3.0.0")
+
+    // Ubicación del dispositivo
+    implementation("com.google.android.gms:play-services-location:21.3.0")
+
+    // Preferencias persistentes con Preferences DataStore
+    implementation("androidx.datastore:datastore-preferences:1.2.1")
+
+    // Room: base de datos local (SQLite)
+    val roomVersion = "2.8.5"
+    implementation("androidx.room:room-runtime:$roomVersion")
+    implementation("androidx.room:room-ktx:$roomVersion")
+    ksp("androidx.room:room-compiler:$roomVersion")
 
     // Pruebas
     testImplementation(libs.junit)

@@ -9,6 +9,19 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.example.meteolocal.network.ResultadoMeteo
+
+// Convierte de Celsius a la unidad elegida ("C" o "F")
+fun convertirTemperatura(
+    celsius: Double,
+    unidad: String
+): Double {
+    return if (unidad == "F") {
+        celsius * 9.0 / 5.0 + 32.0
+    } else {
+        celsius
+    }
+}
 
 @Composable
 fun ConsultaScreen(
@@ -19,16 +32,12 @@ fun ConsultaScreen(
     onConsultar: () -> Unit,
     onSolicitarLimpiar: () -> Unit,
     onUsarUbicacion: () -> Unit,
-
-    // NUEVOS PARÁMETROS DE METEOLOCAL 0.5
-    resultadoRed: String,
-    onProbarConexion: () -> Unit
+    cargando: Boolean,
+    error: String?,
+    resultado: ResultadoMeteo?,
+    unidadTemperatura: String,
+    onAgregarFavorito: () -> Unit
 ) {
-
-    // Estados propios de esta pantalla
-    var unidad by remember {
-        mutableStateOf("°C")
-    }
 
     var menuAbierto by remember {
         mutableStateOf(false)
@@ -41,12 +50,9 @@ fun ConsultaScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(
-                rememberScrollState()
-            )
+            .verticalScroll(rememberScrollState())
             .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Top
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
 
         Text(
@@ -54,7 +60,6 @@ fun ConsultaScreen(
             style = MaterialTheme.typography.headlineMedium
         )
 
-        // Menú Más
         Box {
             TextButton(
                 onClick = {
@@ -82,24 +87,15 @@ fun ConsultaScreen(
             }
         }
 
-        Spacer(
-            modifier = Modifier.height(16.dp)
-        )
+        Spacer(modifier = Modifier.height(16.dp))
 
-        Text(
-            text = "Consulta el tiempo de cualquier localidad"
-        )
+        Text("Consulta el tiempo de cualquier localidad")
 
-        Spacer(
-            modifier = Modifier.height(24.dp)
-        )
+        Spacer(modifier = Modifier.height(24.dp))
 
-        // Campo de localidad
         OutlinedTextField(
             value = localidad,
-            onValueChange = { nuevoValor: String ->
-                onLocalidadChange(nuevoValor)
-            },
+            onValueChange = onLocalidadChange,
             label = {
                 Text("Localidad")
             },
@@ -107,58 +103,20 @@ fun ConsultaScreen(
             modifier = Modifier.fillMaxWidth()
         )
 
-        Spacer(
-            modifier = Modifier.height(16.dp)
-        )
-
-        // Selección de unidad
-        Text(
-            text = "Unidad de temperatura"
-        )
+        Spacer(modifier = Modifier.height(16.dp))
 
         Row(
             verticalAlignment = Alignment.CenterVertically
         ) {
-            RadioButton(
-                selected = unidad == "°C",
-                onClick = {
-                    unidad = "°C"
-                }
-            )
 
-            Text("°C")
-
-            Spacer(
-                modifier = Modifier.width(16.dp)
-            )
-
-            RadioButton(
-                selected = unidad == "°F",
-                onClick = {
-                    unidad = "°F"
-                }
-            )
-
-            Text("°F")
-        }
-
-        Spacer(
-            modifier = Modifier.height(16.dp)
-        )
-
-        // Botones anteriores: Consultar y Limpiar
-        Row(
-            verticalAlignment = Alignment.CenterVertically
-        ) {
             Button(
-                onClick = onConsultar
+                onClick = onConsultar,
+                enabled = !cargando
             ) {
                 Text("Consultar")
             }
 
-            Spacer(
-                modifier = Modifier.width(12.dp)
-            )
+            Spacer(modifier = Modifier.width(12.dp))
 
             Button(
                 onClick = onSolicitarLimpiar
@@ -167,58 +125,145 @@ fun ConsultaScreen(
             }
         }
 
-        Spacer(
-            modifier = Modifier.height(12.dp)
-        )
+        Spacer(modifier = Modifier.height(12.dp))
 
-        // Botón anterior: Usar mi ubicación
         Button(
             onClick = onUsarUbicacion
         ) {
             Text("Usar mi ubicación")
         }
 
-        Spacer(
-            modifier = Modifier.height(12.dp)
-        )
+        Spacer(modifier = Modifier.height(8.dp))
 
-        // Mensaje del permiso de ubicación
         Text(
-            text = mensajeUbicacion
+            text = mensajeUbicacion,
+            style = MaterialTheme.typography.bodySmall
         )
 
-        Spacer(
-            modifier = Modifier.height(12.dp)
-        )
+        Spacer(modifier = Modifier.height(20.dp))
 
-        // NUEVO BOTÓN DE METEOLOCAL 0.5
-        Button(
-            onClick = onProbarConexion
-        ) {
-            Text("Probar conexión (Sevilla)")
+        if (cargando) {
+
+            CircularProgressIndicator()
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Text("Consultando datos meteorológicos...")
         }
 
-        Spacer(
-            modifier = Modifier.height(12.dp)
-        )
+        if (error != null) {
 
-        // NUEVO RESULTADO DE OPEN-METEO
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Text(
+                text = error,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
+
+        if (resultado != null) {
+
+            val simbolo =
+                if (unidadTemperatura == "F") "°F" else "°C"
+
+            val temperaturaMostrada =
+                convertirTemperatura(
+                    resultado.temperatura,
+                    unidadTemperatura
+                )
+
+            val sensacionMostrada =
+                convertirTemperatura(
+                    resultado.sensacion,
+                    unidadTemperatura
+                )
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor =
+                        MaterialTheme.colorScheme.primaryContainer
+                )
+            ) {
+
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+
+                    Text(
+                        text = resultado.localidad,
+                        style = MaterialTheme.typography.headlineSmall
+                    )
+
+                    Text(
+                        text = resultado.pais ?: "País no disponible"
+                    )
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    Text(
+                        text = "%.1f %s".format(
+                            temperaturaMostrada,
+                            simbolo
+                        ),
+                        style = MaterialTheme.typography.displayMedium
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Text(
+                        text = descripcionTiempo(resultado.codigo),
+                        style = MaterialTheme.typography.titleMedium
+                    )
+
+                    Spacer(modifier = Modifier.height(20.dp))
+
+                    HorizontalDivider()
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    Text(
+                        text = "Sensación térmica: " +
+                                "%.1f %s".format(
+                                    sensacionMostrada,
+                                    simbolo
+                                )
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Text("Humedad relativa: ${resultado.humedad}%")
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Text("Velocidad del viento: ${resultado.viento} km/h")
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Text("Código meteorológico: ${resultado.codigo}")
+
+                    Spacer(modifier = Modifier.height(20.dp))
+
+                    Button(onClick = onAgregarFavorito) {
+                        Text("★ Añadir a favoritos")
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
         Text(
-            text = resultadoRed
-        )
-
-        Spacer(
-            modifier = Modifier.height(24.dp)
-        )
-
-        // Resultado de la consulta manual anterior
-        Text(
-            text = mensaje
+            text = mensaje,
+            style = MaterialTheme.typography.bodyMedium
         )
     }
 
-    // Diálogo informativo
     if (mostrarAcercaDe) {
+
         AlertDialog(
             onDismissRequest = {
                 mostrarAcercaDe = false
@@ -228,8 +273,7 @@ fun ConsultaScreen(
             },
             text = {
                 Text(
-                    "Aplicación desarrollada durante " +
-                            "la Unidad 2 de PMDM."
+                    "Aplicación desarrollada durante la Unidad 2 de PMDM."
                 )
             },
             confirmButton = {
@@ -242,5 +286,28 @@ fun ConsultaScreen(
                 }
             }
         )
+    }
+}
+
+// Traducción de códigos meteorológicos WMO
+fun descripcionTiempo(codigo: Int): String {
+
+    return when (codigo) {
+        0 -> "Cielo despejado"
+        1 -> "Principalmente despejado"
+        2 -> "Parcialmente nublado"
+        3 -> "Cielo cubierto"
+        45, 48 -> "Niebla"
+        51, 53, 55 -> "Llovizna"
+        56, 57 -> "Llovizna helada"
+        61, 63, 65 -> "Lluvia"
+        66, 67 -> "Lluvia helada"
+        71, 73, 75 -> "Nevada"
+        77 -> "Granos de nieve"
+        80, 81, 82 -> "Chubascos"
+        85, 86 -> "Chubascos de nieve"
+        95 -> "Tormenta"
+        96, 99 -> "Tormenta con granizo"
+        else -> "Estado meteorológico desconocido"
     }
 }
